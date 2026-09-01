@@ -12,7 +12,7 @@ import { withAuth } from "@/lib/auth/middleware";
 import { createProjectSchema } from "@/lib/utils/validation";
 import { findSharedProjectsByUser } from "@/lib/db/queries/projects";
 import * as storage from "@/lib/storage";
-import { MIME_TYPES } from "@backslash/shared";
+import { getMimeType } from "@backslash/shared";
 import { eq, and, desc, or, isNull, gt } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
@@ -176,8 +176,7 @@ export async function POST(request: NextRequest) {
       if (copiedFiles.length > 0) {
         const fileRows = await Promise.all(
           copiedFiles.map(async (filePath) => {
-            const ext = path.extname(filePath).toLowerCase();
-            const mimeType = MIME_TYPES[ext] || "text/plain";
+            const mimeType = getMimeType(filePath);
             const fullPath = path.join(projectDir, filePath);
             let sizeBytes = 0;
             try {

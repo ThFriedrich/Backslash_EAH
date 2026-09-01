@@ -1,0 +1,17 @@
+# Dependencies (installed fresh inside the image; host copies break pnpm symlinks)
+**/node_modules
+
+# Build output
+**/.next
+**/dist
+**/out
+
+# Version control & misc
+.git
+.gitignore
+**/*.log
+**/.DS_Store
+
+# Local env files
+**/.env
+**/.env.local

@@ -3,6 +3,7 @@ import { projects, projectFiles } from "@/lib/db/schema";
 import { withApiKey } from "@/lib/auth/apikey";
 import { updateFileSchema } from "@/lib/utils/validation";
 import * as storage from "@/lib/storage";
+import { isBinaryMimeType } from "@backslash/shared";
 import { eq, and, like, or } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
@@ -53,15 +54,23 @@ export async function GET(
       const fullPath = path.join(projectDir, file.path);
 
       let content = "";
+      let encoding: "utf-8" | "base64" = "utf-8";
       if (!file.isDirectory) {
+        const binary = isBinaryMimeType(file.mimeType);
         try {
-          content = await storage.readFile(fullPath);
+          if (binary) {
+            const buffer = await storage.readFileBinary(fullPath);
+            content = buffer.toString("base64");
+            encoding = "base64";
+          } else {
+            content = await storage.readFile(fullPath);
+          }
         } catch {
           content = "";
         }
       }
 
-      return NextResponse.json({ file, content });
+      return NextResponse.json({ file, content, encoding });
     } catch (error) {
       console.error("[API v1] Error reading file:", error);
       return NextResponse.json(
@@ -130,9 +139,22 @@ export async function PUT(
       const { content } = parsed.data;
       const projectDir = storage.getProjectDir(user.id, projectId);
       const fullPath = path.join(projectDir, file.path);
-      await storage.writeFile(fullPath, content);
 
-      const sizeBytes = Buffer.byteLength(content, "utf-8");
+      // Default to base64 when the target file is known to be binary, so
+      // clients that omit `encoding` still round-trip binary bytes safely.
+      const encoding =
+        parsed.data.encoding ??
+        (isBinaryMimeType(file.mimeType) ? "base64" : "utf-8");
+
+      let sizeBytes: number;
+      if (encoding === "base64") {
+        const buffer = Buffer.from(content, "base64");
+        await storage.writeFileBinary(fullPath, buffer);
+        sizeBytes = buffer.length;
+      } else {
+        await storage.writeFile(fullPath, content);
+        sizeBytes = Buffer.byteLength(content, "utf-8");
+      }
 
       const [updatedFile] = await db
         .update(projectFiles)

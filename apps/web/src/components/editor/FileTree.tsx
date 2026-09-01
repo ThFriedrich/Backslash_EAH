@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
@@ -220,6 +221,7 @@ interface ContextMenuProps {
   onRename: () => void;
   onCopy: () => void;
   onPaste: () => void;
+  onMoveTo: () => void;
   onClose: () => void;
 }
 
@@ -235,6 +237,7 @@ function ContextMenu({
   onRename,
   onCopy,
   onPaste,
+  onMoveTo,
   onClose,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -302,12 +305,128 @@ function ContextMenu({
       )}
       <button
         type="button"
+        onClick={onMoveTo}
+        className="flex w-full items-center gap-2 px-3 py-2 text-sm text-text-secondary transition-colors hover:bg-bg-elevated hover:text-text-primary"
+      >
+        <FolderOpen className="h-4 w-4" />
+        {isMulti ? `Move ${selectedCount} files to...` : "Move to..."}
+      </button>
+      <button
+        type="button"
         onClick={onDelete}
         className="flex w-full items-center gap-2 px-3 py-2 text-sm text-error transition-colors hover:bg-bg-elevated"
       >
         <Trash2 className="h-4 w-4" />
         {isMulti ? `Delete ${selectedCount} files` : "Delete"}
       </button>
+    </div>
+  );
+}
+
+// ─── Move to Folder Dialog ──────────────────────────
+
+interface MoveFolderOption {
+  path: string;
+  label: string;
+  depth: number;
+}
+
+interface MoveToFolderDialogProps {
+  open: boolean;
+  count: number;
+  folders: MoveFolderOption[];
+  isDisabled: (path: string) => boolean;
+  onMove: (targetPath: string) => void;
+  onCancel: () => void;
+}
+
+function MoveToFolderDialog({
+  open,
+  count,
+  folders,
+  isDisabled,
+  onMove,
+  onCancel,
+}: MoveToFolderDialogProps) {
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onCancel();
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open, onCancel]);
+
+  if (!open) return null;
+
+  const rootDisabled = isDisabled("");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={onCancel}
+      />
+
+      <div className="relative z-10 flex max-h-[70vh] w-full max-w-sm flex-col rounded-lg border border-border bg-bg-primary p-5 shadow-xl">
+        <div className="mb-3">
+          <h3 className="text-sm font-semibold text-text-primary">
+            Move {count > 1 ? `${count} items` : "item"} to...
+          </h3>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border">
+          <button
+            type="button"
+            disabled={rootDisabled}
+            onClick={() => onMove("")}
+            className={cn(
+              "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors",
+              rootDisabled
+                ? "cursor-not-allowed text-text-muted/50"
+                : "text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+            )}
+          >
+            <Folder className="h-4 w-4 shrink-0 text-accent" />/ (root)
+          </button>
+          {folders.map((folder) => {
+            const disabled = isDisabled(folder.path);
+            return (
+              <button
+                key={folder.path}
+                type="button"
+                disabled={disabled}
+                onClick={() => onMove(folder.path)}
+                className={cn(
+                  "flex w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm transition-colors",
+                  disabled
+                    ? "cursor-not-allowed text-text-muted/50"
+                    : "text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+                )}
+                style={{ paddingLeft: `${folder.depth * 12 + 12}px` }}
+              >
+                <Folder className="h-4 w-4 shrink-0 text-accent" />
+                <span className="truncate">{folder.label}</span>
+              </button>
+            );
+          })}
+          {folders.length === 0 && (
+            <p className="border-t border-border px-3 py-4 text-center text-xs text-text-muted">
+              No subfolders yet — create one first, or move to root.
+            </p>
+          )}
+        </div>
+
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-border bg-bg-secondary px-3 py-1.5 text-sm text-text-primary transition-colors hover:bg-bg-elevated"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -572,9 +691,11 @@ export function FileTree({
   const [lastClickedFileId, setLastClickedFileId] = useState<string | null>(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState<Set<string> | null>(null);
   const [copiedFileIds, setCopiedFileIds] = useState<string[]>([]);
+  const [moveDialogFileIds, setMoveDialogFileIds] = useState<string[] | null>(null);
   const dragCounter = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const treeContainerRef = useRef<HTMLDivElement>(null);
 
   const withShareToken = useCallback(
@@ -592,8 +713,30 @@ export function FileTree({
     }
   }, [creating]);
 
+  // Folder <input> doesn't expose webkitdirectory/directory as typed JSX props
+  useEffect(() => {
+    if (folderInputRef.current) {
+      folderInputRef.current.setAttribute("webkitdirectory", "");
+      folderInputRef.current.setAttribute("directory", "");
+    }
+  }, []);
+
   const tree = buildTree(files);
   const flatFileIds = useMemo(() => flattenTree(tree), [tree]);
+
+  const folderOptions = useMemo<MoveFolderOption[]>(
+    () =>
+      files
+        .filter((f) => f.isDirectory)
+        .map((f) => f.path)
+        .sort()
+        .map((p) => ({
+          path: p,
+          label: p.split("/").pop() ?? p,
+          depth: p.split("/").length - 1,
+        })),
+    [files]
+  );
 
   // ─── Multi-select click handler ────────────────────
 
@@ -712,6 +855,18 @@ export function FileTree({
     if (!container || readOnly) return;
 
     function handleKeyDown(e: KeyboardEvent) {
+      // Ignore keys originating from editable fields (e.g. the inline rename input),
+      // so Backspace/Delete while renaming don't trigger file deletion.
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
       if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedFileIds.size > 0) {
           e.preventDefault();
@@ -839,6 +994,70 @@ export function FileTree({
     [handleMove]
   );
 
+  // ─── Multi-select move (context menu "Move to...") ──
+
+  const isMoveTargetDisabled = useCallback(
+    (targetPath: string) => {
+      if (!moveDialogFileIds) return false;
+      for (const id of moveDialogFileIds) {
+        const file = files.find((f) => f.id === id);
+        if (!file) continue;
+        // Can't move a folder into itself or one of its own descendants
+        if (
+          file.isDirectory &&
+          (targetPath === file.path || targetPath.startsWith(file.path + "/"))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+    [moveDialogFileIds, files]
+  );
+
+  const handleMultiMove = useCallback(
+    async (fileIds: string[], targetFolderPath: string) => {
+      try {
+        for (const fileId of fileIds) {
+          const file = files.find((f) => f.id === fileId);
+          if (!file) continue;
+          if (
+            file.isDirectory &&
+            (targetFolderPath === file.path ||
+              targetFolderPath.startsWith(file.path + "/"))
+          ) {
+            continue;
+          }
+          const fileName = file.path.split("/").pop()!;
+          const newPath = targetFolderPath
+            ? `${targetFolderPath}/${fileName}`
+            : fileName;
+          if (newPath === file.path) continue;
+
+          const res = await fetch(
+            withShareToken(`/api/projects/${projectId}/files/${fileId}`),
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ newPath }),
+            }
+          );
+          if (res.ok) {
+            const data = await res.json();
+            if (typeof data.mainFile === "string") {
+              onMainFileChange(data.mainFile);
+            }
+          }
+        }
+        setSelectedFileIds(new Set());
+        onFilesChanged();
+      } catch {
+        // Silently fail
+      }
+    },
+    [files, onFilesChanged, onMainFileChange, projectId, withShareToken]
+  );
+
   // ─── File upload via drag-and-drop from OS ────────
 
   const uploadFiles = useCallback(
@@ -863,10 +1082,21 @@ export function FileTree({
         );
 
         if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const uploadedCount = Array.isArray(data?.files)
+            ? data.files.length
+            : fileEntries.length;
+          if (uploadedCount < fileEntries.length) {
+            setAlertMessage(
+              `${fileEntries.length - uploadedCount} of ${fileEntries.length} file(s) were skipped (unsupported type, hidden file, or too large).`
+            );
+          }
           onFilesChanged();
+        } else {
+          setAlertMessage("Upload failed. Please try again.");
         }
       } catch {
-        // Silently fail
+        setAlertMessage("Upload failed. Please try again.");
       } finally {
         setUploading(false);
       }
@@ -1093,6 +1323,30 @@ export function FileTree({
         }}
       />
 
+      {/* Hidden folder picker input (supports uploading a folder incl. subfolders) */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const fileList = e.target.files;
+          if (!fileList || fileList.length === 0) return;
+          const entries: { file: File; path: string }[] = [];
+          for (let i = 0; i < fileList.length; i++) {
+            const file = fileList[i];
+            const relPath =
+              (file as File & { webkitRelativePath?: string })
+                .webkitRelativePath || file.name;
+            // Skip hidden files/folders (e.g. .DS_Store, .git) picked up incidentally
+            if (relPath.split("/").some((part) => part.startsWith("."))) continue;
+            entries.push({ file, path: relPath });
+          }
+          uploadFiles(entries);
+          e.target.value = "";
+        }}
+      />
+
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
@@ -1129,6 +1383,14 @@ export function FileTree({
               className="rounded p-1 text-text-muted transition-colors hover:text-text-primary hover:bg-bg-elevated"
             >
               <Upload className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => folderInputRef.current?.click()}
+              title="Upload Folder"
+              className="rounded p-1 text-text-muted transition-colors hover:text-text-primary hover:bg-bg-elevated"
+            >
+              <FolderOpen className="h-4 w-4" />
             </button>
           </div>
         )}
@@ -1262,10 +1524,33 @@ export function FileTree({
             handlePasteFiles();
             closeContextMenu();
           }}
+          onMoveTo={() => {
+            const ids =
+              selectedFileIds.has(contextMenu.file.id) && selectedFileIds.size > 1
+                ? [...selectedFileIds]
+                : [contextMenu.file.id];
+            setMoveDialogFileIds(ids);
+            closeContextMenu();
+          }}
           hasCopied={copiedFileIds.length > 0}
           onClose={closeContextMenu}
         />
       )}
+
+      {/* Move to folder dialog */}
+      <MoveToFolderDialog
+        open={moveDialogFileIds !== null}
+        count={moveDialogFileIds?.length ?? 0}
+        folders={folderOptions}
+        isDisabled={isMoveTargetDisabled}
+        onMove={(targetPath) => {
+          if (moveDialogFileIds) {
+            handleMultiMove(moveDialogFileIds, targetPath);
+          }
+          setMoveDialogFileIds(null);
+        }}
+        onCancel={() => setMoveDialogFileIds(null)}
+      />
 
       {/* Delete confirmation dialog */}
       <ConfirmDialog

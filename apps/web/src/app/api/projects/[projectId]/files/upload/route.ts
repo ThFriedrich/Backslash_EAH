@@ -4,7 +4,7 @@ import { resolveProjectAccess } from "@/lib/auth/project-access";
 import { validateFilePath } from "@/lib/utils/validation";
 import { broadcastFileEvent } from "@/lib/websocket/server";
 import * as storage from "@/lib/storage";
-import { MIME_TYPES, LIMITS } from "@backslash/shared";
+import { getMimeType, LIMITS } from "@backslash/shared";
 import { eq, and } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
@@ -142,8 +142,7 @@ export async function POST(
         await storage.writeFileBinary(fullPath, buffer);
 
         // Determine mime type
-        const ext = path.extname(filePath).toLowerCase();
-        const mimeType = MIME_TYPES[ext] || file.type || "application/octet-stream";
+        const mimeType = getMimeType(filePath);
 
         const fileId = uuidv4();
 

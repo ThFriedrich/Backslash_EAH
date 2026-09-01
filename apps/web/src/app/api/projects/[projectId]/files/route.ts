@@ -4,7 +4,7 @@ import { resolveProjectAccess } from "@/lib/auth/project-access";
 import { createFileSchema, validateFilePath } from "@/lib/utils/validation";
 import { broadcastFileEvent } from "@/lib/websocket/server";
 import * as storage from "@/lib/storage";
-import { MIME_TYPES } from "@backslash/shared";
+import { getMimeType } from "@backslash/shared";
 import { eq, and } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import path from "path";
@@ -120,10 +120,7 @@ export async function POST(
         sizeBytes = Buffer.byteLength(fileContent, "utf-8");
       }
 
-      const ext = path.extname(filePath).toLowerCase();
-      const mimeType = isDirectory
-        ? "inode/directory"
-        : MIME_TYPES[ext] || "text/plain";
+      const mimeType = isDirectory ? "inode/directory" : getMimeType(filePath);
 
       const fileId = uuidv4();
 

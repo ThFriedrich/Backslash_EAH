@@ -1,6 +1,6 @@
 import path from "path";
 import { z } from "zod";
-import { ALLOWED_EXTENSIONS, LIMITS } from "@backslash/shared";
+import { ALLOWED_DOTFILES, ALLOWED_EXTENSIONS, LIMITS } from "@backslash/shared";
 
 export function validateFilePath(filePath: string): {
   valid: boolean;
@@ -16,11 +16,14 @@ export function validateFilePath(filePath: string): {
     return { valid: false, error: "Directory traversal not allowed" };
   }
 
-  if (
-    normalized
-      .split("/")
-      .some((part) => part.startsWith(".") && part !== ".")
-  ) {
+  const segments = normalized.split("/");
+  const lastIndex = segments.length - 1;
+  const hasDisallowedHiddenSegment = segments.some((part, idx) => {
+    if (part === ".") return false;
+    if (!part.startsWith(".")) return false;
+    return !(idx === lastIndex && ALLOWED_DOTFILES.has(part));
+  });
+  if (hasDisallowedHiddenSegment) {
     return { valid: false, error: "Hidden files not allowed" };
   }
 
@@ -76,6 +79,7 @@ export const createFileSchema = z.object({
 
 export const updateFileSchema = z.object({
   content: z.string(),
+  encoding: z.enum(["utf-8", "base64"]).optional(),
   autoCompile: z.boolean().optional().default(true),
 });
 

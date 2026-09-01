@@ -27,6 +27,12 @@ export const ALLOWED_EXTENSIONS = new Set([
   ".tikz", ".pgf",
 ]);
 
+// Dotfiles (no extension, name starts with ".") that are allowed despite the
+// general "hidden files not allowed" rule. latexmk automatically picks up
+// .latexmkrc from the project's working directory, so this is how users
+// configure custom compiler flags / build commands per project.
+export const ALLOWED_DOTFILES = new Set([".latexmkrc"]);
+
 export const LIMITS = {
   MAX_PATH_LENGTH: 500,
   MAX_FILE_SIZE: 50 * 1024 * 1024,       // 50 MB
@@ -61,3 +67,24 @@ export const MIME_TYPES: Record<string, string> = {
   ".eps": "application/postscript",
   ".ps": "application/postscript",
 };
+
+// Determines whether a stored file should be treated as raw binary bytes
+// (as opposed to UTF-8 text) based on its mimeType. Text-based types round
+// trip safely through UTF-8; everything else must be handled as binary to
+// avoid corruption.
+export function isBinaryMimeType(mimeType?: string | null): boolean {
+  if (!mimeType) return false;
+  if (mimeType.startsWith("text/")) return false;
+  if (mimeType === "image/svg+xml") return false;
+  return true;
+}
+
+// Resolves the mimeType for a project file path. Allowed dotfiles (e.g.
+// .latexmkrc) have no extension, so they must be matched by basename before
+// falling back to the extension lookup.
+export function getMimeType(filePath: string): string {
+  const base = filePath.split("/").pop() || filePath;
+  if (ALLOWED_DOTFILES.has(base)) return "text/plain";
+  const ext = base.slice(base.lastIndexOf(".")).toLowerCase();
+  return MIME_TYPES[ext] || "text/plain";
+}

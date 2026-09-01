@@ -86,7 +86,7 @@ export function AppHeader({ children, leftContent, className }: AppHeaderProps) 
             className="flex items-center gap-1.5 shrink-0 text-accent hover:text-accent-hover transition-colors"
           >
             <span className="text-base font-bold hidden sm:inline font-mono">
-              \Backslash
+              \Backslash at EAH-Materials Workstation
             </span>
           </a>
           <a
@@ -105,8 +105,28 @@ export function AppHeader({ children, leftContent, className }: AppHeaderProps) 
         {/* Center: Page-specific controls */}
         {children && <div className="flex items-center gap-2">{children}</div>}
 
-        {/* Right: Theme toggle + user menu */}
+        {/* Right: EAH logo + theme toggle + user menu */}
         <div className="flex items-center gap-1.5">
+          <a
+            href="https://www.eah-jena.de/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mr-1 hidden shrink-0 items-center sm:inline-flex"
+            title="Ernst-Abbe-Hochschule Jena"
+          >
+            <img
+              src={
+                theme === "dark"
+                  ? "/Logo_lang_RGB_weiß.svg"
+                  : "/Logo_lang_RGB_farbig.svg"
+              }
+              alt="Ernst-Abbe-Hochschule Jena"
+              className="h-7 w-auto"
+            />
+          </a>
+
+          <div className="mx-0.5 h-4 w-px bg-border" />
+
           <Tooltip>
             <TooltipTrigger asChild>
               <button
