@@ -224,3 +224,57 @@ export function resolveAiBaseUrl(modelSettings: AiModelSettings): string {
       return "";
   }
 }
+
+function hasUsableCredentials(modelSettings: AiModelSettings): boolean {
+  return Boolean(resolveAiApiKey(modelSettings) && resolveAiBaseUrl(modelSettings));
+}
+
+export interface ProjectAiModel {
+  enabled: boolean;
+  modelSettings: AiModelSettings;
+  source: "self" | "owner";
+}
+
+/**
+ * Picks the model settings for an AI request on a project. Editors use their
+ * own settings, falling back to the owner's when they have no usable key and
+ * the owner shares their AI on this project. Anonymous editors (public link,
+ * userId null) can only use the owner's shared AI.
+ */
+export async function resolveProjectAiModel(
+  userId: string | null,
+  project: { userId: string; shareAi: boolean },
+  role: "owner" | "editor" | "viewer",
+  purpose: AiPurpose
+): Promise<ProjectAiModel> {
+  const ownerShared = async (): Promise<ProjectAiModel | null> => {
+    if (role !== "editor" || !project.shareAi) return null;
+    const owner = await getUserAiSettings(project.userId);
+    return owner.enabled && hasUsableCredentials(owner[purpose])
+      ? { enabled: true, modelSettings: owner[purpose], source: "owner" }
+      : null;
+  };
+
+  if (!userId) {
+    const shared = await ownerShared();
+    if (shared) return shared;
+    return {
+      enabled: false,
+      modelSettings: defaultAiSettings()[purpose],
+      source: "owner",
+    };
+  }
+
+  const own = await getUserAiSettings(userId);
+  const ownResult: ProjectAiModel = {
+    enabled: own.enabled,
+    modelSettings: own[purpose],
+    source: "self",
+  };
+
+  if (!own.enabled || hasUsableCredentials(own[purpose])) {
+    return ownResult;
+  }
+
+  return (await ownerShared()) ?? ownResult;
+}

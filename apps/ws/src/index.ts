@@ -4,6 +4,7 @@ import IORedis from "ioredis";
 import postgres from "postgres";
 import { randomUUID } from "crypto";
 import { jwtVerify } from "jose";
+import generateRandomUsername from "generate-random-username";
 
 // ─── Shared Types (inlined to avoid monorepo build issues) ─
 
@@ -96,6 +97,10 @@ const DATABASE_URL =
 const CORS_ORIGIN = process.env.CORS_ORIGIN || "*";
 const SESSION_SECRET = process.env.SESSION_SECRET || "change-me-to-a-random-64-char-string";
 
+// Hosted demo mode: public share links are switched off, so anonymous socket
+// handshakes are refused. Self-hosted deployments are unaffected.
+const DEMO_MODE = process.env.DEMO_MODE === "true";
+
 // ─── Presence Colors ───────────────────────────────
 
 const PRESENCE_COLORS = [
@@ -110,6 +115,25 @@ const PRESENCE_COLORS = [
   "#f5c2e7", // pink
   "#89dceb", // sky
 ];
+
+// Anonymous (public link) visitors keep a browser-generated id and the name the
+// server first gave them, so reconnects and reloads keep the same identity.
+const ANON_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+const ANON_NAME_PATTERN = /^[A-Z][A-Za-z]{1,30} [A-Z][A-Za-z]{1,30}$/;
+
+function resolveAnonymousIdentity(auth: Record<string, unknown> | undefined): {
+  userId: string;
+  name: string;
+} {
+  const anonId = typeof auth?.anonId === "string" ? auth.anonId : "";
+  const anonName = typeof auth?.anonName === "string" ? auth.anonName : "";
+  return {
+    userId: `anon_${ANON_ID_PATTERN.test(anonId) ? anonId : randomUUID()}`,
+    name: ANON_NAME_PATTERN.test(anonName)
+      ? anonName
+      : generateRandomUsername({ separator: " ", capitalize: true }),
+  };
+}
 
 let colorIndex = 0;
 function nextColor(): string {
@@ -189,6 +213,12 @@ async function checkProjectAccess(
   shareToken?: string | null
 ): Promise<{ access: boolean; role: "owner" | "viewer" | "editor" }> {
   try {
+    // Anonymous ids aren't UUIDs; querying uuid columns with them throws, so
+    // only the public-share check applies to them.
+    if (userId.startsWith("anon_")) {
+      return checkPublicShareAccess(projectId, shareToken);
+    }
+
     // Check if owner
     const ownerResult = await sql`
       SELECT id FROM projects
@@ -211,28 +241,35 @@ async function checkProjectAccess(
       return { access: true, role: shareResult[0].role as "viewer" | "editor" };
     }
 
-    // Public-share access requires a matching token.
-    if (shareToken) {
-      const tokenShareResult = await sql`
-        SELECT role FROM project_public_shares
-        WHERE project_id = ${projectId}
-          AND token = ${shareToken}
-          AND (expires_at IS NULL OR expires_at > NOW())
-        LIMIT 1
-      `;
-      if (tokenShareResult.length > 0) {
-        return {
-          access: true,
-          role: tokenShareResult[0].role as "viewer" | "editor",
-        };
-      }
-    }
-
-    return { access: false, role: "viewer" };
+    return checkPublicShareAccess(projectId, shareToken);
   } catch (err) {
     console.error("[WS] Project access check error:", err);
     return { access: false, role: "viewer" };
   }
+}
+
+/** Public-share access requires a matching, unexpired token. */
+async function checkPublicShareAccess(
+  projectId: string,
+  shareToken?: string | null
+): Promise<{ access: boolean; role: "owner" | "viewer" | "editor" }> {
+  if (!shareToken) return { access: false, role: "viewer" };
+
+  const tokenShareResult = await sql`
+    SELECT role FROM project_public_shares
+    WHERE project_id = ${projectId}
+      AND token = ${shareToken}
+      AND (expires_at IS NULL OR expires_at > NOW())
+    LIMIT 1
+  `;
+  if (tokenShareResult.length > 0) {
+    return {
+      access: true,
+      role: tokenShareResult[0].role as "viewer" | "editor",
+    };
+  }
+
+  return { access: false, role: "viewer" };
 }
 
 // ─── Redis Pub/Sub ─────────────────────────────────
@@ -374,8 +411,9 @@ io.use(async (socket, next) => {
     // Extract session token from cookie header or auth query param
     const cookieHeader = socket.handshake.headers.cookie;
     let token = extractCookieToken(cookieHeader);
-    const shareToken =
-      (socket.handshake.auth?.shareToken as string | undefined) ?? null;
+    const shareToken = DEMO_MODE
+      ? null
+      : (socket.handshake.auth?.shareToken as string | undefined) ?? null;
 
     // Fallback: check query param (for environments where cookies aren't forwarded)
     if (!token && socket.handshake.auth?.token) {
@@ -383,10 +421,10 @@ io.use(async (socket, next) => {
     }
 
     if (!token && shareToken) {
-      const visitorNum = Math.floor(1000 + Math.random() * 9000);
-      socket.data.userId = `anon_${randomUUID()}`;
+      const anon = resolveAnonymousIdentity(socket.handshake.auth);
+      socket.data.userId = anon.userId;
       socket.data.email = "anonymous@public-link";
-      socket.data.name = `Visitor ${visitorNum}`;
+      socket.data.name = anon.name;
       socket.data.color = nextColor();
       socket.data.isAnonymous = true;
       socket.data.shareToken = shareToken;
@@ -399,10 +437,10 @@ io.use(async (socket, next) => {
 
     const user = await validateSession(token);
     if (!user && shareToken) {
-      const visitorNum = Math.floor(1000 + Math.random() * 9000);
-      socket.data.userId = `anon_${randomUUID()}`;
+      const anon = resolveAnonymousIdentity(socket.handshake.auth);
+      socket.data.userId = anon.userId;
       socket.data.email = "anonymous@public-link";
-      socket.data.name = `Visitor ${visitorNum}`;
+      socket.data.name = anon.name;
       socket.data.color = nextColor();
       socket.data.isAnonymous = true;
       socket.data.shareToken = shareToken;

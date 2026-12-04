@@ -3,6 +3,7 @@ import { readFile } from "fs/promises";
 import path from "path";
 import { ENGINE_FLAGS, LIMITS } from "@backslash/shared";
 import type { Engine } from "@backslash/shared";
+import { demoConfig } from "@/lib/demo/config";
 
 // ─── Docker Client ─────────────────────────────────
 
@@ -21,11 +22,16 @@ export function getDockerClient(): Docker {
 
 const COMPILER_IMAGE = process.env.COMPILER_IMAGE || "backslash-compiler";
 
-const COMPILE_TIMEOUT = parseInt(
+const BASE_COMPILE_TIMEOUT = parseInt(
   process.env.COMPILE_TIMEOUT ||
     String(LIMITS.COMPILE_TIMEOUT_DEFAULT),
   10
 );
+
+// Demo mode caps how long a single build may run, regardless of COMPILE_TIMEOUT.
+const COMPILE_TIMEOUT = demoConfig.enabled
+  ? Math.min(BASE_COMPILE_TIMEOUT, demoConfig.maxCompileTimeoutSeconds)
+  : BASE_COMPILE_TIMEOUT;
 
 const COMPILE_MEMORY = process.env.COMPILE_MEMORY ||
   LIMITS.COMPILE_MEMORY_DEFAULT;
@@ -90,6 +96,16 @@ export interface CompileContainerResult {
   timedOut: boolean;
   canceled: boolean;
   engineUsed: Exclude<Engine, "auto">;
+}
+
+/**
+ * Keep latexmk artifacts beside the entry file. Without an explicit output
+ * directory, latexmk writes them to its working directory even when the entry
+ * file lives in a nested folder (for example, `fulltime/resume.tex`).
+ */
+export function getCompileOutputDirectory(mainFile: string): string {
+  const normalizedMainFile = mainFile.replace(/\\/g, "/");
+  return path.posix.dirname(normalizedMainFile);
 }
 
 // ─── Helpers ───────────────────────────────────────
@@ -255,6 +271,7 @@ export async function runCompileContainer(
   const memoryBytes = parseMemoryString(COMPILE_MEMORY);
   const nanoCpus = Math.floor(COMPILE_CPUS * 1e9);
   const projectStorageMount = resolveProjectStorageMount();
+  const outputDirectory = getCompileOutputDirectory(mainFile);
 
   console.log(
     `[Docker] Engine: ${engine}, Image: ${COMPILER_IMAGE}, Storage: ${projectStorageMount.Type}:${projectStorageMount.Source} -> ${projectStorageMount.Target}`
@@ -264,6 +281,7 @@ export async function runCompileContainer(
     "latexmk",
     engineFlag,
     "-gg",
+    `-outdir=${outputDirectory}`,
     "-interaction=nonstopmode",
     "-halt-on-error",
     "-file-line-error",

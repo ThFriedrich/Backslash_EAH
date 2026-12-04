@@ -14,7 +14,9 @@ import {
   ChevronDown,
   Check,
   Ban,
+  Sparkles,
 } from "lucide-react";
+import { useDemoDisabled } from "@/hooks/useDemo";
 import {
   Tooltip,
   TooltipTrigger,
@@ -61,6 +63,9 @@ interface EditorHeaderProps {
   shareToken?: string | null;
   canManageShare?: boolean;
   canEdit?: boolean;
+  aiAssistantAvailable?: boolean;
+  aiAssistantOpen?: boolean;
+  onAiAssistantToggle?: () => void;
 }
 
 // ─── Build Status Badge ────────────────────────────
@@ -138,8 +143,12 @@ export function EditorHeader({
   shareToken = null,
   canManageShare = role === "owner",
   canEdit = true,
+  aiAssistantAvailable = false,
+  aiAssistantOpen = false,
+  onAiAssistantToggle,
 }: EditorHeaderProps) {
   const [shareOpen, setShareOpen] = useState(false);
+  const sharingDisabled = useDemoDisabled("sharing");
   const [projects, setProjects] = useState<ProjectListItem[]>([]);
   const [sharedProjects, setSharedProjects] = useState<ProjectListItem[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
@@ -354,6 +363,24 @@ export function EditorHeader({
       {/* Spacer */}
       <div className="flex-1" />
 
+      {aiAssistantAvailable && onAiAssistantToggle && (
+        <button
+          type="button"
+          onClick={onAiAssistantToggle}
+          aria-pressed={aiAssistantOpen}
+          title="AI assistant"
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg border px-3 py-1 text-sm font-medium transition-colors",
+            aiAssistantOpen
+              ? "border-accent/60 bg-accent/15 text-text-primary"
+              : "border-border text-text-secondary hover:bg-bg-elevated hover:text-text-primary"
+          )}
+        >
+          <Sparkles className="h-3.5 w-3.5 text-accent" />
+          <span className="hidden sm:inline">AI</span>
+        </button>
+      )}
+
       {/* Role badge (for shared users) */}
       {role !== "owner" && (
         <span className="inline-flex items-center gap-1 rounded-full bg-bg-elevated px-2 py-0.5 text-[10px] font-medium text-text-muted border border-border">
@@ -376,7 +403,7 @@ export function EditorHeader({
       />
 
       {/* Share button */}
-      {canManageShare && (
+      {canManageShare && !sharingDisabled && (
         <TooltipProvider delayDuration={300}>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -435,7 +462,7 @@ export function EditorHeader({
     </AppHeader>
 
     {/* Share Dialog */}
-    {canManageShare && (
+    {canManageShare && !sharingDisabled && (
       <ShareDialog
         projectId={projectId}
         projectName={projectName}
